@@ -1,0 +1,8 @@
+requests
+ijson
+pyyaml
+python-dotenv
+tqdm
+
+# Pipeline 2 deps (add as needed): chromadb / lancedb, sentence-transformers
+# or openai/anthropic embeddings client, pypdf or pdfplumber, tiktoken

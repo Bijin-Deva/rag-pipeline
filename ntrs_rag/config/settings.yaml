@@ -1,0 +1,21 @@
+paths:
+  metadata_file: "data/metadata/metadata.json" # Path to the downloaded metadata source.
+  raw_dir: "data/raw" # Directory for downloaded source documents.
+  processed_dir: "data/processed" # Directory for extracted and chunked data.
+  vector_store_dir: "data/vector_store" # Directory for local vector database files.
+  manifest_db: "data/metadata/manifest.db" # SQLite manifest database path.
+  log_file: "logs/ntrs_rag.log" # Rotating application log file path.
+
+embedding:
+  model_name: "placeholder-model" # Embedding model identifier to configure later.
+  batch_size: 32 # Number of inputs to embed per batch.
+  dimension: 0 # Embedding vector dimension; set for the selected model.
+
+chunking:
+  chunk_size: 1000 # Target chunk size in tokens or characters, per chosen strategy.
+  chunk_overlap: 100 # Target overlap between adjacent chunks.
+  strategy: "placeholder" # Chunking strategy to select during implementation.
+
+vector_db:
+  backend: "placeholder" # Vector database backend, such as chromadb or lancedb.
+  collection_name: "ntrs_reports" # Collection name for indexed NTRS reports.

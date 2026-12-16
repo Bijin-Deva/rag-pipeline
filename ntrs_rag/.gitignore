@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.pyc
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+env/
+ENV/
+build/
+dist/
+
+# Environment files
+.env
+
+# Local data and generated artifacts
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+data/vector_store/*
+!data/vector_store/.gitkeep
+data/metadata/*.json
+
+# Test and editor artifacts
+.pytest_cache/
+.coverage
+htmlcov/
+.idea/
+.vscode/
