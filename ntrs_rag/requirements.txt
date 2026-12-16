@@ -4,5 +4,11 @@ pyyaml
 python-dotenv
 tqdm
 
-# Pipeline 2 deps (add as needed): chromadb / lancedb, sentence-transformers
-# or openai/anthropic embeddings client, pypdf or pdfplumber, tiktoken
+# Pipeline 2: PDF text extraction fallback
+pypdf>=5.0.0
+# Pipeline 2: Ollama client for local embeddings
+ollama
+# Pipeline 2: local vector database
+chromadb>=0.5.0
+# Pipeline 2: token counting for chunk sizing
+tiktoken>=0.7.0
