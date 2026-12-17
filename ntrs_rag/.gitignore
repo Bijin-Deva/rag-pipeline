@@ -17,7 +17,9 @@ dist/
 # Local data and generated artifacts
 logs/
 data/raw/*
+data/incoming/*
 !data/raw/.gitkeep
+!data/incoming/.gitkeep
 data/processed/*
 !data/processed/.gitkeep
 data/vector_store/*
