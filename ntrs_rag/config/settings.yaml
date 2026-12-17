@@ -11,7 +11,7 @@ embedding:
   provider: "ollama" # Local Ollama embedding provider.
   model_name: "nomic-embed-text" # Ollama embedding model.
   dimension: 768 # Output vector dimension for the configured model.
-  ollama_host: "http://localhost:11434" # Local Ollama API host.
+  ollama_host: "http://127.0.0.1:11434" # Local Ollama API host.
   batch_size: 32 # Number of inputs to embed per batch.
 
 chunking:
@@ -27,4 +27,4 @@ vector_db:
 llm:
   provider: "ollama" # Local Ollama language model provider.
   model_name: "llama3.1:8b" # Ollama model reserved for Pipeline 3.
-  ollama_host: "http://localhost:11434" # Local Ollama API host.
+  ollama_host: "http://127.0.0.1:11434" # Local Ollama API host.

@@ -68,6 +68,20 @@ class ExtractTextTests(unittest.TestCase):
         self.assertEqual(result["pages"][0]["page_number"], None)
         self.assertEqual(result["raw_text"], report_text)
 
+    def test_standalone_text_file_is_used_as_nasa_fulltext(self) -> None:
+        report_text = "This standalone text file is sufficiently long for extraction."
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            report_file = Path(temporary_directory) / "19930091025_Update.pdf.txt"
+            report_file.write_text(report_text, encoding="utf-8")
+
+            result = extract_text(report_file)
+
+        self.assertEqual(result["report_id"], "19930091025_Update")
+        self.assertEqual(result["source_type"], "nasa_fulltext")
+        self.assertEqual(result["source_filename"], "19930091025_Update.pdf.txt")
+        self.assertEqual(result["raw_text"], report_text)
+
     def test_pdf_pages_are_preserved(self) -> None:
         report_text = "A page with enough readable text to pass the near-empty extraction check."
         fake_page = Mock()

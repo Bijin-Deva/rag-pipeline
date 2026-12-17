@@ -146,16 +146,21 @@ def _resolve_project_path(path_value: Any, setting_name: str) -> Path:
     return path
 
 
-def get_report_folders() -> Iterator[tuple[str, Path]]:
-    """Yield each report ID and folder using the configured raw-data path."""
+def get_report_sources() -> Iterator[tuple[str, Path]]:
+    """Yield report IDs and source paths from the configured raw-data path."""
     paths = _read_settings()["paths"]
     raw_dir = _resolve_project_path(paths.get("raw_dir"), "raw_dir")
     if not raw_dir.is_dir():
         raise FileNotFoundError(f"Configured raw-data directory not found: {raw_dir}")
 
-    for folder in sorted(raw_dir.iterdir()):
-        if folder.is_dir():
-            yield folder.name, folder
+    for source in sorted(raw_dir.iterdir()):
+        if source.is_dir():
+            yield source.name, source
+        elif source.is_file() and source.name.lower().endswith(".txt"):
+            report_id = source.name[:-4]
+            if report_id.lower().endswith(".pdf"):
+                report_id = report_id[:-4]
+            yield report_id, source
 
 
 def _normalize_whitespace(text: str) -> str:
@@ -299,8 +304,30 @@ def _find_fulltext_file(report_folder: Path) -> Path | None:
     return matching_text_files[0] if matching_text_files else None
 
 
-def extract_text(report_folder: Path) -> dict[str, Any]:
-    """Extract text and page references from one report folder."""
+def extract_text(report_source: Path) -> dict[str, Any]:
+    """Extract text and page references from one report folder or text file."""
+    if report_source.is_file():
+        report_id = report_source.name[:-4]
+        if report_id.lower().endswith(".pdf"):
+            report_id = report_id[:-4]
+        try:
+            source_text = report_source.read_text(encoding="utf-8", errors="replace")
+        except OSError as error:
+            return _build_result(
+                report_id,
+                report_source.name,
+                "failed",
+                [],
+                failure_reason=f"Could not read fulltext file: {error}",
+            )
+        return _build_result(
+            report_id,
+            report_source.name,
+            "nasa_fulltext",
+            _parse_text_pages(source_text),
+        )
+
+    report_folder = report_source
     report_id = report_folder.name
     fulltext_file = _find_fulltext_file(report_folder)
 
@@ -389,9 +416,9 @@ def main() -> None:
     failures: list[str] = []
     total_processed = 0
 
-    for report_id, report_folder in get_report_folders():
+    for report_id, report_source in get_report_sources():
         total_processed += 1
-        result = extract_text(report_folder)
+        result = extract_text(report_source)
         source_counts[result["source_type"]] += 1
         if result["status"] == "failed":
             failures.append(f"{report_id}: {result['failure_reason']}")
