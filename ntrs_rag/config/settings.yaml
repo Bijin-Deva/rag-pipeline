@@ -2,6 +2,7 @@ paths:
   metadata_file: "data/metadata/metadata.json" # Path to the downloaded metadata source.
   raw_dir: "data/raw" # Directory for downloaded source documents.
   processed_dir: "data/processed" # Directory for extracted and chunked data.
+  chunk_dir: "data/processed/chunks" # Directory for LangChain-generated chunks.
   vector_store_dir: "data/vector_store" # Directory for local vector database files.
   manifest_db: "data/metadata/manifest.db" # SQLite manifest database path.
   log_file: "logs/ntrs_rag.log" # Rotating application log file path.
@@ -19,8 +20,8 @@ chunking:
   strategy: "recursive" # Split on sections and paragraphs, then fall back to fixed-size.
 
 vector_db:
-  backend: "chromadb" # Local ChromaDB vector database.
-  persist_directory: "data/vector_store" # Directory for persistent vector database files.
+  backend: "qdrant" # Local Qdrant vector database.
+  persist_directory: "data/vector_store" # Directory for persistent Qdrant files.
   collection_name: "ntrs_reports" # Collection name for indexed NTRS reports.
 
 llm:

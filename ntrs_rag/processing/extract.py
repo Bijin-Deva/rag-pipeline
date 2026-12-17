@@ -10,8 +10,6 @@ from pathlib import Path
 import re
 from typing import Any, Iterator, TypedDict
 
-from pypdf import PdfReader
-from pypdf.errors import PdfReadError
 import yaml
 
 from common.logging_config import setup_logging
@@ -336,14 +334,22 @@ def extract_text(report_folder: Path) -> dict[str, Any]:
         )
 
     pdf_file = pdf_files[0]
+    import fitz
+
     try:
-        reader = PdfReader(str(pdf_file))
-        page_count = len(reader.pages)
-        pages = [
-            {"page_number": page_number, "text": page.extract_text() or ""}
-            for page_number, page in enumerate(reader.pages, start=1)
-        ]
-    except (OSError, PdfReadError, ValueError) as error:
+        document = fitz.open(str(pdf_file))
+        try:
+            page_count = document.page_count
+            pages = [
+                {
+                    "page_number": page_number,
+                    "text": document.load_page(page_number - 1).get_text() or "",
+                }
+                for page_number in range(1, page_count + 1)
+            ]
+        finally:
+            document.close()
+    except (OSError, RuntimeError, fitz.FileDataError) as error:
         return _build_result(
             report_id,
             pdf_file.name,

@@ -71,18 +71,23 @@ class ExtractTextTests(unittest.TestCase):
     def test_pdf_pages_are_preserved(self) -> None:
         report_text = "A page with enough readable text to pass the near-empty extraction check."
         fake_page = Mock()
-        fake_page.extract_text.return_value = report_text
-        fake_reader = Mock()
-        fake_reader.pages = [fake_page, fake_page]
+        fake_page.get_text.return_value = report_text
+        fake_document = Mock()
+        fake_document.page_count = 2
+        fake_document.load_page.return_value = fake_page
 
         with tempfile.TemporaryDirectory() as temporary_directory:
             report_folder = Path(temporary_directory) / "report-3"
             report_folder.mkdir()
             (report_folder / "report-3.pdf").write_bytes(b"placeholder")
 
-            with patch("processing.extract.PdfReader", return_value=fake_reader):
+            fake_fitz = Mock()
+            fake_fitz.open.return_value = fake_document
+            fake_fitz.FileDataError = RuntimeError
+            with patch.dict("sys.modules", {"fitz": fake_fitz}):
                 result = extract_text(report_folder)
 
+        fake_document.close.assert_called_once()
         self.assertEqual(result["source_type"], "pdf_extracted")
         self.assertEqual(result["page_count"], 2)
         self.assertEqual(
