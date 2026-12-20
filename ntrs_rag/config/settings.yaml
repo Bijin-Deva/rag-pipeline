@@ -1,5 +1,7 @@
 paths:
   metadata_file: "data/metadata/metadata.json" # Path to the downloaded metadata source.
+  original_metadata_file: "data/original/ntrs-public_uniques.json" # Original NASA metadata export.
+  download_results_csv: "data/metadata/download_results.csv" # Ingestion download-result CSV.
   raw_dir: "data/raw" # Directory for downloaded source documents.
   processed_dir: "data/processed" # Directory for extracted and chunked data.
   chunk_dir: "data/processed/chunks" # Directory for LangChain-generated chunks.

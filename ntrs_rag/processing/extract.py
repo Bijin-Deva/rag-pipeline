@@ -3,22 +3,30 @@
 from __future__ import annotations
 
 from collections import Counter
+import csv
 from datetime import datetime, timezone
+import hashlib
 from html.parser import HTMLParser
+from importlib.metadata import version
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 from typing import Any, Iterator, TypedDict
 
 import yaml
 
 from common.logging_config import setup_logging
+from processing.metadata import iter_metadata_records
 
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[1]
 _CONFIG_FILE = _PROJECT_ROOT / "config" / "settings.yaml"
 _MINIMUM_NON_WHITESPACE_CHARACTERS = 50
 _NASA_SERVER_HEADER = "nasa technical reports server"
+_OCR_LANGUAGE = "eng"
+_OCR_DPI = 300
 _PAGE_MARKER = re.compile(
     r"(?im)^[ \t]*(?:(?:-{3,}|={3,})[ \t]*)?Page[ \t]+(\d+)"
     r"(?:[ \t]+of[ \t]+\d+)?[ \t]*(?:(?:-{3,}|={3,})[ \t]*)?$"
@@ -51,6 +59,10 @@ _BLOCK_TAGS = {
     "ul",
 }
 _LOGGER = setup_logging(__name__)
+_DOI_PATTERN = re.compile(
+    r"\b10\.\d{4,9}/[-._;()/:A-Z0-9]+",
+    re.IGNORECASE,
+)
 
 
 class Page(TypedDict):
@@ -170,6 +182,219 @@ def _normalize_whitespace(text: str) -> str:
     return text.strip()
 
 
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _relative_source_path(path: Path) -> str:
+    try:
+        return path.resolve().relative_to(_PROJECT_ROOT).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def _pdf_metadata(document: Any) -> dict[str, Any]:
+    metadata = document.metadata
+    if not isinstance(metadata, dict):
+        return {}
+    return {
+        key: metadata.get(key)
+        for key in (
+            "title",
+            "author",
+            "subject",
+            "keywords",
+            "creator",
+            "producer",
+            "creationDate",
+            "modDate",
+            "trapped",
+            "encryption",
+        )
+    }
+
+
+def _get_tessdata_path(fitz_module: Any) -> str:
+    """Return a usable Tesseract tessdata path."""
+    configured = os.environ.get("TESSDATA_PREFIX")
+    if configured and Path(configured).is_dir():
+        return configured
+
+    executable = shutil.which("tesseract")
+    if executable:
+        candidate = Path(executable).parent / "tessdata"
+        if candidate.is_dir():
+            return str(candidate)
+
+    windows_candidate = Path("C:/Program Files/Tesseract-OCR/tessdata")
+    if windows_candidate.is_dir():
+        return str(windows_candidate)
+
+    try:
+        return str(fitz_module.get_tessdata())
+    except RuntimeError as error:
+        raise RuntimeError(
+            "Tesseract OCR is unavailable. Install Tesseract and ensure "
+            "TESSDATA_PREFIX points to its tessdata directory."
+        ) from error
+
+
+def _ocr_page_text(
+    page: Any,
+    fitz_module: Any,
+    tessdata: str,
+) -> str:
+    """OCR a complete scanned PDF page at 300 DPI."""
+    text_page = page.get_textpage_ocr(
+        full=True,
+        dpi=_OCR_DPI,
+        language=_OCR_LANGUAGE,
+        tessdata=tessdata,
+    )
+    return page.get_text("text", textpage=text_page) or ""
+
+
+def _normalize_ntrs_metadata(record: dict[str, Any]) -> dict[str, Any]:
+    author_affiliations = record.get("authorAffiliations")
+    authors: list[dict[str, Any]] = []
+    if isinstance(author_affiliations, list):
+        for affiliation in author_affiliations:
+            if not isinstance(affiliation, dict):
+                continue
+            meta = affiliation.get("meta")
+            if not isinstance(meta, dict):
+                continue
+            author = meta.get("author")
+            organization = meta.get("organization")
+            authors.append(
+                {
+                    "name": author.get("name") if isinstance(author, dict) else None,
+                    "organization": (
+                        organization.get("name")
+                        if isinstance(organization, dict)
+                        else None
+                    ),
+                    "organization_location": (
+                        organization.get("location")
+                        if isinstance(organization, dict)
+                        else None
+                    ),
+                }
+            )
+
+    publications = record.get("publications")
+    if not isinstance(publications, list):
+        publications = []
+    source_identifiers = record.get("sourceIdentifiers")
+    if not isinstance(source_identifiers, list):
+        source_identifiers = []
+    report_numbers = record.get("otherReportNumbers")
+    if not isinstance(report_numbers, list):
+        report_numbers = []
+
+    return {
+        "id": record.get("id"),
+        "title": record.get("title"),
+        "abstract": record.get("abstract"),
+        "authors": authors,
+        "publications": publications,
+        "publication_date": (
+            publications[0].get("publicationDate")
+            if publications and isinstance(publications[0], dict)
+            else None
+        ),
+        "publisher": (
+            publications[0].get("publisher")
+            if publications and isinstance(publications[0], dict)
+            else None
+        ),
+        "doi": next(
+            (
+                publication.get("doi")
+                for publication in publications
+                if isinstance(publication, dict) and publication.get("doi")
+            ),
+            None,
+        ),
+        "report_numbers": report_numbers,
+        "source_identifiers": source_identifiers,
+        "subject_categories": record.get("subjectCategories"),
+        "distribution": record.get("distribution"),
+        "sti_type": record.get("stiType"),
+        "sti_type_details": record.get("stiTypeDetails"),
+        "center": record.get("center"),
+        "created": record.get("created"),
+        "modified": record.get("modified"),
+        "submitted_date": record.get("submittedDate"),
+        "distribution_date": record.get("distributionDate"),
+        "status": record.get("status"),
+        "accession_number": (
+            record.get("legacyMeta", {}).get("accessionNumber")
+            if isinstance(record.get("legacyMeta"), dict)
+            else None
+        ),
+    }
+
+
+def _extract_doi_citations(
+    pages: list[Page],
+    metadata: dict[str, Any],
+) -> dict[str, Any]:
+    metadata_citations: list[dict[str, Any]] = []
+    publications = metadata.get("publications") or []
+    source_identifiers = metadata.get("sourceIdentifiers") or []
+    for publication in publications:
+        if isinstance(publication, dict) and publication.get("doi"):
+            metadata_citations.append(
+                {
+                    "type": "doi",
+                    "value": publication["doi"],
+                    "source": "ntrs_metadata",
+                }
+            )
+    for identifier in source_identifiers:
+        if not isinstance(identifier, dict):
+            continue
+        value = str(identifier.get("number") or "")
+        doi_match = _DOI_PATTERN.search(value)
+        if doi_match:
+            metadata_citations.append(
+                {
+                    "type": "doi",
+                    "value": doi_match.group(0),
+                    "source": "ntrs_metadata",
+                }
+            )
+
+    text_citations: dict[str, set[int]] = {}
+    for page in pages:
+        page_number = page["page_number"]
+        for doi_match in _DOI_PATTERN.finditer(page["text"]):
+            doi = doi_match.group(0).rstrip(".,;)")
+            text_citations.setdefault(doi, set())
+            if page_number is not None:
+                text_citations[doi].add(page_number)
+
+    return {
+        "metadata": metadata_citations,
+        "pdf_text": [
+            {
+                "type": "doi",
+                "value": doi,
+                "source": "pdf_text",
+                "page_numbers": sorted(page_numbers),
+            }
+            for doi, page_numbers in sorted(text_citations.items())
+        ],
+        "parse_method": "regex",
+        "warnings": [],
+    }
+
+
 def _parse_html_fulltext(text: str) -> list[Page]:
     parser = _FulltextHTMLParser()
     parser.feed(text)
@@ -246,6 +471,16 @@ def _build_result(
     pages: list[Page],
     page_count: int | None = None,
     failure_reason: str | None = None,
+    source_path: str | None = None,
+    source_file_size_bytes: int | None = None,
+    sha256: str | None = None,
+    pdf_metadata: dict[str, Any] | None = None,
+    library_version: str | None = None,
+    ocr_used: bool = False,
+    ocr_language: str | None = None,
+    ocr_dpi: int | None = None,
+    ocr_tessdata: str | None = None,
+    ocr_warnings: list[str] | None = None,
 ) -> dict[str, Any]:
     pages = _clean_pages(pages)
     raw_text = "\n\n".join(page["text"] for page in pages)
@@ -279,6 +514,16 @@ def _build_result(
         "page_count": page_count,
         "char_count": char_count,
         "status": status,
+        "source_path": source_path,
+        "source_file_size_bytes": source_file_size_bytes,
+        "sha256": sha256,
+        "pdf_metadata": pdf_metadata or {},
+        "library_version": library_version,
+        "ocr_used": ocr_used,
+        "ocr_language": ocr_language,
+        "ocr_dpi": ocr_dpi,
+        "ocr_tessdata": ocr_tessdata,
+        "ocr_warnings": ocr_warnings or [],
     }
     if failure_reason is not None:
         result["failure_reason"] = failure_reason
@@ -325,6 +570,9 @@ def extract_text(report_source: Path) -> dict[str, Any]:
             report_source.name,
             "nasa_fulltext",
             _parse_text_pages(source_text),
+            source_path=_relative_source_path(report_source),
+            source_file_size_bytes=report_source.stat().st_size,
+            sha256=_sha256(report_source),
         )
 
     report_folder = report_source
@@ -348,6 +596,9 @@ def extract_text(report_source: Path) -> dict[str, Any]:
             fulltext_file.name,
             "nasa_fulltext",
             pages,
+            source_path=_relative_source_path(fulltext_file),
+            source_file_size_bytes=fulltext_file.stat().st_size,
+            sha256=_sha256(fulltext_file),
         )
 
     pdf_files = sorted(report_folder.glob("*.pdf"))
@@ -363,17 +614,31 @@ def extract_text(report_source: Path) -> dict[str, Any]:
     pdf_file = pdf_files[0]
     import fitz
 
+    pdf_metadata: dict[str, Any] = {}
+    library_version = version("PyMuPDF")
+    tessdata = _get_tessdata_path(fitz)
+    ocr_warnings: list[str] = []
     try:
         document = fitz.open(str(pdf_file))
         try:
+            pdf_metadata = _pdf_metadata(document)
             page_count = document.page_count
-            pages = [
-                {
-                    "page_number": page_number,
-                    "text": document.load_page(page_number - 1).get_text() or "",
-                }
-                for page_number in range(1, page_count + 1)
-            ]
+            pages = []
+            for page_number in range(1, page_count + 1):
+                page = document.load_page(page_number - 1)
+                try:
+                    text = _ocr_page_text(page, fitz, tessdata)
+                except (OSError, RuntimeError, fitz.FileDataError) as error:
+                    ocr_warnings.append(
+                        f"Page {page_number}: OCR failed: {error}"
+                    )
+                    text = ""
+                pages.append(
+                    {
+                        "page_number": page_number,
+                        "text": text,
+                    }
+                )
         finally:
             document.close()
     except (OSError, RuntimeError, fitz.FileDataError) as error:
@@ -383,26 +648,123 @@ def extract_text(report_source: Path) -> dict[str, Any]:
             "failed",
             [],
             failure_reason=f"Could not extract PDF text: {error}",
+            source_path=_relative_source_path(pdf_file),
+            source_file_size_bytes=pdf_file.stat().st_size,
+            sha256=_sha256(pdf_file),
+            pdf_metadata=pdf_metadata,
+            library_version=library_version,
+            ocr_used=True,
+            ocr_language=_OCR_LANGUAGE,
+            ocr_dpi=_OCR_DPI,
+            ocr_tessdata=tessdata,
+            ocr_warnings=ocr_warnings,
         )
 
     return _build_result(
         report_id,
         pdf_file.name,
-        "pdf_extracted",
+        "pdf_ocr",
         pages,
         page_count=page_count,
+        source_path=_relative_source_path(pdf_file),
+        source_file_size_bytes=pdf_file.stat().st_size,
+        sha256=_sha256(pdf_file),
+        pdf_metadata=pdf_metadata,
+        library_version=library_version,
+        ocr_used=True,
+        ocr_language=_OCR_LANGUAGE,
+        ocr_dpi=_OCR_DPI,
+        ocr_tessdata=tessdata,
+        ocr_warnings=ocr_warnings,
     )
 
 
-def _output_record(result: dict[str, Any]) -> dict[str, Any]:
+def _load_download_results(csv_file: Path) -> dict[str, dict[str, str]]:
+    if not csv_file.is_file():
+        return {}
+    with csv_file.open("r", newline="", encoding="utf-8") as csv_input:
+        return {
+            row["report_id"]: row
+            for row in csv.DictReader(csv_input)
+            if row.get("report_id")
+        }
+
+
+def _output_record(
+    result: dict[str, Any],
+    ntrs_metadata: dict[str, Any] | None = None,
+    download_result: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    report_id = result["report_id"]
+    metadata = ntrs_metadata or {}
+    source_filename = result["source_filename"]
+    source_url = (
+        "https://ntrs.nasa.gov/api/citations/"
+        f"{report_id}/downloads/{source_filename}"
+        if source_filename
+        else None
+    )
+    normalized_metadata = _normalize_ntrs_metadata(metadata)
     return {
-        "report_id": result["report_id"],
-        "title": None,
+        "schema_version": "1.0",
+        "report_id": report_id,
+        "title": normalized_metadata["title"],
         "source_type": result["source_type"],
-        "source_filename": result["source_filename"],
+        "source_filename": source_filename,
+        "ntrs_metadata": normalized_metadata,
+        "metadata_provenance": {
+            "source": "data/original/ntrs-public_uniques.json",
+            "status": "found" if metadata else "missing",
+        },
+        "source": {
+            "pdf_path": result["source_path"],
+            "source_url": source_url,
+            "file_name": source_filename,
+            "file_size_bytes": result["source_file_size_bytes"],
+            "sha256": result["sha256"],
+            "downloaded_at": (
+                download_result.get("checked_at")
+                if download_result
+                else None
+            ),
+            "download_status": (
+                download_result.get("status")
+                if download_result
+                else None
+            ),
+        },
+        "pdf_metadata": result["pdf_metadata"],
+        "extraction": {
+            "method": (
+                "pymupdf_tesseract_ocr"
+                if result["source_type"] == "pdf_ocr"
+                else "text"
+            ),
+            "library": (
+                "PyMuPDF + Tesseract"
+                if result["source_type"] == "pdf_ocr"
+                else None
+            ),
+            "library_version": result["library_version"],
+            "extracted_at": datetime.now(timezone.utc).isoformat(),
+            "page_count": result["page_count"],
+            "char_count": result["char_count"],
+            "status": result["status"],
+            "warnings": (
+                [result["failure_reason"]]
+                if result.get("failure_reason")
+                else result.get("ocr_warnings", [])
+            ),
+            "ocr_used": result.get("ocr_used", False),
+            "ocr_language": result.get("ocr_language"),
+            "ocr_dpi": result.get("ocr_dpi"),
+            "ocr_tessdata": result.get("ocr_tessdata"),
+        },
         "pages": result["pages"],
-        "char_count": result["char_count"],
-        "extracted_at": datetime.now(timezone.utc).isoformat(),
+        "citations": _extract_doi_citations(
+            result["pages"],
+            metadata,
+        ),
     }
 
 
@@ -411,12 +773,29 @@ def main() -> None:
     paths = _read_settings()["paths"]
     processed_dir = _resolve_project_path(paths.get("processed_dir"), "processed_dir")
     processed_dir.mkdir(parents=True, exist_ok=True)
+    metadata_file = _resolve_project_path(
+        paths.get("original_metadata_file"),
+        "original_metadata_file",
+    )
+    download_results_file = _resolve_project_path(
+        paths.get("download_results_csv"),
+        "download_results_csv",
+    )
+    download_results = _load_download_results(download_results_file)
+
+    report_sources = list(get_report_sources())
+    metadata_records = dict(
+        iter_metadata_records(
+            metadata_file,
+            [report_id for report_id, _ in report_sources],
+        )
+    )
 
     source_counts: Counter[str] = Counter()
     failures: list[str] = []
     total_processed = 0
 
-    for report_id, report_source in get_report_sources():
+    for report_id, report_source in report_sources:
         total_processed += 1
         result = extract_text(report_source)
         source_counts[result["source_type"]] += 1
@@ -426,7 +805,16 @@ def main() -> None:
         output_file = processed_dir / f"{report_id}.json"
         try:
             output_file.write_text(
-                json.dumps(_output_record(result), ensure_ascii=False, indent=2) + "\n",
+                json.dumps(
+                    _output_record(
+                        result,
+                        metadata_records.get(report_id),
+                        download_results.get(report_id),
+                    ),
+                    ensure_ascii=False,
+                    indent=2,
+                )
+                + "\n",
                 encoding="utf-8",
             )
         except OSError as error:
@@ -436,7 +824,7 @@ def main() -> None:
     print("Extraction summary")
     print(f"Total processed: {total_processed}")
     print("Counts by source_type:")
-    for source_type in ("nasa_fulltext", "pdf_extracted", "failed"):
+    for source_type in ("nasa_fulltext", "pdf_ocr", "failed"):
         print(f"  {source_type}: {source_counts[source_type]}")
     print("Failures:")
     if failures:

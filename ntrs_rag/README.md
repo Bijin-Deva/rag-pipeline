@@ -55,6 +55,49 @@ answers. Ollama must be running locally at `http://localhost:11434`.
 
 ## Run the pipeline
 
+### Pipeline 1 — ingest NASA reports
+
+The original metadata export is streamed so it does not need to be loaded into
+memory. The ingestion process queries NASA NTRS for each report ID, downloads
+public PDF documents into `data/raw/<report_id>/`, and records outcomes in
+`data/metadata/download_results.csv`.
+
+Inspect the metadata and API before a full run:
+
+```bash
+python -m ingestion.inspect_metadata --limit 5
+python -m ingestion.check_download_api --report-id 19930091025
+```
+
+Run a small test, then run the complete ingestion:
+
+```bash
+python -m ingestion.download_fulltext --limit 1
+python -m ingestion.download_fulltext
+```
+
+The default run stops after **150 unique PDF files**. Existing valid PDFs
+count toward this limit, and identical PDF content is removed or rejected so
+the raw folder contains no duplicate files. Use `--pdf-limit` to override the
+limit or `--limit` to cap the number of report IDs queried.
+
+The CSV is resumable: successful report IDs are skipped on later runs, while
+failed API or download results are retried.
+
+### Pipelines 2 and 3
+
+Extract the raw PDFs into transparent structured JSON records:
+
+```bash
+python -m processing.extract
+```
+
+This writes one file per raw report to `data/processed/<report_id>.json`.
+Each record joins original NTRS metadata with PDF provenance, PyMuPDF
+metadata, page text, extraction status, and DOI citations found in metadata
+or page text. PDF internal metadata is kept separate from authoritative NTRS
+metadata.
+
 After Ollama is running, pull the configured models and run each stage:
 
 ```bash
