@@ -30,3 +30,6 @@ llm:
   provider: "ollama" # Local Ollama language model provider.
   model_name: "llama3.1:8b" # Ollama model reserved for Pipeline 3.
   ollama_host: "http://127.0.0.1:11434" # Local Ollama API host.
+  temperature: 0.1 # Low temperature for grounded, deterministic answers.
+  num_ctx: 8192 # Context window allocated to each chat request.
+  num_predict: 512 # Maximum answer tokens.

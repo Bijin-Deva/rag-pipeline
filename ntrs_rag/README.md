@@ -1,8 +1,6 @@
 # NASA NTRS RAG
 
-This project provides a retrieval-augmented generation (RAG) system over NASA
-Technical Reports Server (NTRS) publications. It is organized as three
-independently owned pipelines:
+This project provides a retrieval-augmented generation (RAG) system over NASA Technical Reports Server (NTRS) publications. It is organized as three independently owned pipelines:
 
 1. **Pipeline 1 — Data ingestion:** obtains NTRS metadata and full-text reports.
 2. **Pipeline 2 — Chunking and embeddings:** extracts report content, creates
@@ -120,6 +118,10 @@ python -m processing.chunk
 python -m processing.embed --recreate
 python -m rag.cli "What does the report say about the experiment?"
 ```
+
+The RAG CLI uses `llama3.1:8b` for grounded answer generation. It includes
+report ID, title, page range, source URL, and retrieved text in the prompt,
+and requests citations for factual claims. It retrieves 10 chunks by default.
 
 The `--recreate` option deletes the existing local Qdrant collection and
 indexes the current chunk corpus from scratch. Use it when chunk text,

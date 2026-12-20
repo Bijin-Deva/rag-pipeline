@@ -8,7 +8,7 @@ from typing import Any
 
 import yaml
 
-from rag.agent import NTRSAgent
+from rag.agent import NTRSAgent, format_page_range
 from rag.retriever import create_retriever
 
 
@@ -29,7 +29,7 @@ def _build_parser() -> argparse.ArgumentParser:
         description="Ask a question about the indexed NASA NTRS reports.",
     )
     parser.add_argument("question", nargs="*", help="Question to ask")
-    parser.add_argument("--top-k", type=int, default=5, help="Retrieved chunks")
+    parser.add_argument("--top-k", type=int, default=10, help="Retrieved chunks")
     return parser
 
 
@@ -48,6 +48,9 @@ def main() -> None:
             retriever,
             host=llm.get("ollama_host"),
             model=llm.get("model_name"),
+            temperature=llm.get("temperature"),
+            num_ctx=llm.get("num_ctx"),
+            num_predict=llm.get("num_predict"),
         )
         result = agent.answer(question, top_k=args.top_k)
         print(result["answer"])
@@ -57,7 +60,7 @@ def main() -> None:
                 payload = source["payload"]
                 print(
                     f"- {payload.get('report_id', 'unknown')} "
-                    f"(page {payload.get('page_number', 'unknown')}, "
+                    f"(pages {format_page_range(payload)}, "
                     f"score {source['score']:.4f})"
                 )
     finally:

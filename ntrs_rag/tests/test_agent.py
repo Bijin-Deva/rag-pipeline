@@ -14,7 +14,10 @@ class NTRSAgentTests(unittest.TestCase):
                 "score": 0.9,
                 "payload": {
                     "report_id": "report-1",
-                    "page_number": 3,
+                    "title": "Report title",
+                    "page_start": 3,
+                    "page_end": 4,
+                    "source_url": "https://ntrs.nasa.gov/report-1",
                     "text": "The report states the result.",
                 },
             }
@@ -32,6 +35,17 @@ class NTRSAgentTests(unittest.TestCase):
 
         messages = client_class.return_value.chat.call_args.kwargs["messages"]
         self.assertIn("The report states the result.", messages[1]["content"])
+        self.assertIn("Report title", messages[1]["content"])
+        self.assertIn("Pages: 3-4", messages[1]["content"])
+        self.assertIn("https://ntrs.nasa.gov/report-1", messages[1]["content"])
+        self.assertEqual(
+            client_class.return_value.chat.call_args.kwargs["options"],
+            {
+                "temperature": 0.1,
+                "num_ctx": 8192,
+                "num_predict": 512,
+            },
+        )
         self.assertEqual(result["answer"], "The report states the result.")
 
 
