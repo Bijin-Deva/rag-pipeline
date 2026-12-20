@@ -24,6 +24,8 @@ data/original/*
 !data/original/.gitkeep
 data/processed/*
 !data/processed/.gitkeep
+data/chunks/*
+!data/chunks/.gitkeep
 data/vector_store/*
 !data/vector_store/.gitkeep
 data/metadata/*

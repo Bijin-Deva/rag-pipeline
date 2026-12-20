@@ -15,7 +15,8 @@ independently owned pipelines:
 - `config/` — shared project configuration.
 - `data/raw/` — downloaded source reports.
 - `data/metadata/` — metadata, download logs, and the SQLite manifest.
-- `data/processed/` — extracted content and chunks.
+- `data/processed/` — structured extracted report records.
+- `data/chunks/` — page-aware retrieval chunks.
 - `data/vector_store/` — local vector database files.
 - `ingestion/` — Pipeline 1 modules.
 - `processing/` — Pipeline 2 modules.
@@ -97,6 +98,17 @@ Each record joins original NTRS metadata with PDF provenance, PyMuPDF
 metadata, page text, extraction status, and DOI citations found in metadata
 or page text. PDF internal metadata is kept separate from authoritative NTRS
 metadata.
+
+Create page-aware retrieval chunks from the structured records:
+
+```bash
+python -m processing.chunk
+```
+
+This writes one JSON file per report to `data/chunks/<report_id>.json`.
+Chunking uses 500-token recursive chunks with a 75-token overlap, cleans
+repeated OCR headers and disclaimer pages, preserves page ranges, and carries
+report metadata needed for filtering and retrieval.
 
 After Ollama is running, pull the configured models and run each stage:
 

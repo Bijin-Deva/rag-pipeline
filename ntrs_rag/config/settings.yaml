@@ -3,8 +3,8 @@ paths:
   original_metadata_file: "data/original/ntrs-public_uniques.json" # Original NASA metadata export.
   download_results_csv: "data/metadata/download_results.csv" # Ingestion download-result CSV.
   raw_dir: "data/raw" # Directory for downloaded source documents.
-  processed_dir: "data/processed" # Directory for extracted and chunked data.
-  chunk_dir: "data/processed/chunks" # Directory for LangChain-generated chunks.
+  processed_dir: "data/processed" # Directory for extracted structured data.
+  chunk_dir: "data/chunks" # Directory for LangChain-generated chunks.
   vector_store_dir: "data/vector_store" # Directory for local vector database files.
   manifest_db: "data/metadata/manifest.db" # SQLite manifest database path.
   log_file: "logs/ntrs_rag.log" # Rotating application log file path.
