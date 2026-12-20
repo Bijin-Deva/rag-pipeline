@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
+import shutil
 from typing import Any
 import uuid
 
@@ -34,12 +36,39 @@ def _resolve_project_path(path_value: Any, setting_name: str) -> Path:
     return path if path.is_absolute() else _PROJECT_ROOT / path
 
 
+def _close_local_collection(
+    client: QdrantClient,
+    collection_name: str,
+) -> None:
+    """Close a local collection before Qdrant removes its storage files."""
+    local_client = getattr(client, "_client", None)
+    collections = getattr(local_client, "collections", None)
+    if isinstance(collections, dict):
+        collection = collections.get(collection_name)
+        if collection is not None:
+            collection.close()
+
+
 def _create_qdrant_client(
     persist_directory: Path,
     collection_name: str,
     dimension: int,
+    model_name: str,
+    recreate: bool = False,
 ) -> QdrantClient:
     client = QdrantClient(path=str(persist_directory))
+    if recreate and client.collection_exists(collection_name):
+        _close_local_collection(client, collection_name)
+        client.delete_collection(collection_name)
+        client.close()
+
+        collection_path = (
+            persist_directory / "collection" / collection_name
+        )
+        if collection_path.exists():
+            shutil.rmtree(collection_path)
+        client = QdrantClient(path=str(persist_directory))
+
     if client.collection_exists(collection_name):
         collection = client.get_collection(collection_name)
         vectors = collection.config.params.vectors
@@ -55,6 +84,10 @@ def _create_qdrant_client(
                 size=dimension,
                 distance=models.Distance.COSINE,
             ),
+            metadata={
+                "embedding_model": model_name,
+                "embedding_dimension": dimension,
+            },
         )
     return client
 
@@ -90,7 +123,10 @@ def upsert_chunk_file(
             raise ValueError(f"Chunk file {chunk_file} has an invalid chunk")
         texts.append(chunk["text"])
 
-    embeddings = provider.embed(texts)
+    embeddings = provider.embed(
+        texts,
+        prefix="search_document:",
+    )
     points = []
     for chunk, embedding in zip(chunks, embeddings):
         chunk_index = chunk.get("chunk_index")
@@ -102,11 +138,16 @@ def upsert_chunk_file(
                 vector=embedding,
                 payload={
                     "report_id": report_id,
+                    "title": chunk_record.get("title"),
                     "source_filename": chunk_record.get("source_filename"),
                     "source_type": chunk_record.get("source_type"),
-                    "page_number": chunk.get("page_number"),
+                    "page_start": chunk.get("page_start"),
+                    "page_end": chunk.get("page_end"),
                     "chunk_index": chunk_index,
+                    "token_count": chunk.get("token_count"),
+                    "char_count": chunk.get("char_count"),
                     "text": chunk["text"],
+                    "report_metadata": chunk_record.get("report_metadata"),
                 },
             )
         )
@@ -118,6 +159,18 @@ def upsert_chunk_file(
             wait=True,
         )
     return len(points)
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Embed chunk files with Ollama and index them in Qdrant."
+    )
+    parser.add_argument(
+        "--recreate",
+        action="store_true",
+        help="Delete and recreate the Qdrant collection before indexing.",
+    )
+    return parser
 
 
 def main() -> None:
@@ -145,15 +198,21 @@ def main() -> None:
     if not isinstance(dimension, int) or dimension <= 0:
         raise ValueError("embedding.dimension must be a positive integer")
 
+    model_name = embedding.get("model_name")
+    if not isinstance(model_name, str) or not model_name:
+        raise ValueError("embedding.model_name must be a non-empty string")
+
     provider = OllamaEmbeddingProvider(
         host=embedding.get("ollama_host"),
-        model=embedding.get("model_name"),
+        model=model_name,
         batch_size=embedding.get("batch_size"),
     )
     client = _create_qdrant_client(
         persist_directory,
         collection_name,
         dimension,
+        model_name,
+        recreate=_build_parser().parse_args().recreate,
     )
     try:
         indexed = 0

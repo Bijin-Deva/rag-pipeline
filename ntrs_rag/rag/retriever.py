@@ -35,7 +35,10 @@ class NTRSRetriever:
         if limit <= 0:
             raise ValueError("limit must be a positive integer")
 
-        query_embedding = self._embedding_provider.embed([query])[0]
+        query_embedding = self._embedding_provider.embed(
+            [query],
+            prefix="search_query:",
+        )[0]
         query_response = self._client.query_points(
             collection_name=self._collection_name,
             query=query_embedding,

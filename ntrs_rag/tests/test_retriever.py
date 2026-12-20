@@ -28,6 +28,10 @@ class NTRSRetrieverTests(unittest.TestCase):
             limit=3,
             with_payload=True,
         )
+        provider.embed.assert_called_once_with(
+            ["What happened?"],
+            prefix="search_query:",
+        )
         self.assertEqual(retrieved[0]["payload"]["report_id"], "report-1")
 
 

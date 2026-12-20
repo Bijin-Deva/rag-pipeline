@@ -22,11 +22,21 @@ class OllamaEmbeddingProvider:
         self._model = model
         self._batch_size = batch_size
 
-    def embed(self, texts: Sequence[str]) -> list[list[float]]:
+    def embed(
+        self,
+        texts: Sequence[str],
+        prefix: str = "",
+    ) -> list[list[float]]:
         """Embed texts in configured batches and validate the response."""
+        if not isinstance(prefix, str):
+            raise ValueError("prefix must be a string")
+
         embeddings: list[list[float]] = []
         for start in range(0, len(texts), self._batch_size):
-            batch = list(texts[start : start + self._batch_size])
+            batch = [
+                f"{prefix}{text}"
+                for text in texts[start : start + self._batch_size]
+            ]
             response = self._client.embed(model=self._model, input=batch)
             batch_embeddings = _response_embeddings(response)
             if len(batch_embeddings) != len(batch):

@@ -117,9 +117,13 @@ ollama pull nomic-embed-text
 ollama pull llama3.1:8b
 python -m processing.extract
 python -m processing.chunk
-python -m processing.embed
+python -m processing.embed --recreate
 python -m rag.cli "What does the report say about the experiment?"
 ```
+
+The `--recreate` option deletes the existing local Qdrant collection and
+indexes the current chunk corpus from scratch. Use it when chunk text,
+embedding model, or chunk metadata has changed.
 
 ## Pipeline ownership
 
